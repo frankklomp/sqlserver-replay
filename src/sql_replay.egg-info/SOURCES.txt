@@ -1,0 +1,17 @@
+README.md
+pyproject.toml
+src/sql_replay/__init__.py
+src/sql_replay/capture.py
+src/sql_replay/cli.py
+src/sql_replay/config.py
+src/sql_replay/model.py
+src/sql_replay/replay.py
+src/sql_replay/storage.py
+src/sql_replay/xe.py
+src/sql_replay.egg-info/PKG-INFO
+src/sql_replay.egg-info/SOURCES.txt
+src/sql_replay.egg-info/dependency_links.txt
+src/sql_replay.egg-info/entry_points.txt
+src/sql_replay.egg-info/requires.txt
+src/sql_replay.egg-info/top_level.txt
+tests/test_core.py

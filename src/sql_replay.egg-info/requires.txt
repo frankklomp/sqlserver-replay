@@ -1,0 +1,6 @@
+
+[sqlserver]
+pyodbc>=4.0.39
+
+[test]
+pytest>=7

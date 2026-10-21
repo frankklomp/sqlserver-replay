@@ -1,0 +1,2 @@
+[console_scripts]
+sql-replay = sql_replay.cli:main
