@@ -1,4 +1,4 @@
-# sql-replay
+# sql-replay for MS SQL Server
 
 Portable, core-only SQL Server workload capture and replay.
 
