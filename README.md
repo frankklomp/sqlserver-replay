@@ -47,6 +47,20 @@ The output should include `ODBC Driver 18 for SQL Server`. Installing the
 Python `pyodbc` package alone is not sufficient because it loads the native
 ODBC libraries at runtime.
 
+On macOS with Homebrew OpenSSL installed as the versioned `openssl@3`
+formula, make that library directory visible to the ODBC driver before
+starting `sql-replay`:
+
+```bash
+export DYLD_LIBRARY_PATH="$(brew --prefix openssl@3)/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+sql-replay --env-file .env.prod stop-session
+```
+
+This is needed when the unversioned `openssl` Homebrew formula points to a
+newer OpenSSL release than the Microsoft ODBC driver supports. If `brew` is
+not on `PATH`, replace `brew --prefix openssl@3` with the installed prefix,
+usually `/opt/homebrew/opt/openssl@3`.
+
 ## Configuration
 
 Copy [`.env.example`](./.env.example) to `.env` and set the production and
@@ -156,6 +170,57 @@ New captures include `sql_batch_starting` and `rpc_starting`. Replay requires a
 matching starting event for every replayable completion event and uses the
 actual starting timestamp. Incomplete captures are rejected rather than being
 replayed with an estimated timestamp.
+
+### Timing results
+
+`replay` prints a summary after the run and, with `--results FILE.csv`, writes one
+row per statement:
+
+| Column | Meaning |
+|---|---|
+| `scheduled_s` | captured start offset from the first event, divided by `--speed` |
+| `start_lag_s` | how much later than scheduled the statement was sent; grows when the target (or the client path) cannot keep up |
+| `duration_s` | execute, draining all result sets and the commit of an autocommitted statement |
+| `captured_duration_s` | duration recorded by the capture on the source server |
+| `rows`, `ok`, `error` | rows fetched, success flag, error text |
+
+The summary reports `wall_s`, statement counts and p50/p95/p99/max of the
+durations, the captured durations and the start lag (in milliseconds).
+`--quiet-errors` keeps failed statements out of stderr; they remain in the CSV.
+
+### Replaying from inside a Kubernetes cluster
+
+Every replayed session sends its statements one after another, so the round trip
+between client and server limits the replay. Through a `kubectl port-forward`
+from a laptop (about 30 ms) a busy session cannot keep the captured pace, and the
+result measures the network rather than the database. `k8s/` runs the client in a
+temporary pod next to the target instead:
+
+```bash
+docker buildx build --platform linux/amd64 -t "$IMAGE" --push .
+SQL_REPLAY_IMAGE="$IMAGE" \
+SQL_REPLAY_PREFLIGHT_SQL="SELECT COUNT(*) FROM dbo.SOME_TABLE WHERE ID = <first id inserted by the capture>" \
+  k8s/run-in-cluster.sh qa          # or: production; optional second argument: speed
+```
+
+The script compresses the capture, creates the pod on the fixed replay worker
+`worker3` for both targets, and applies required pod anti-affinity against
+`mssql-ag` pods. The replay pod therefore stays separate from the database
+machine; if `worker3` ever hosts an AG pod, Kubernetes leaves the replay pod
+Pending rather than silently changing the benchmark environment. The script
+then creates a temporary egress policy to the `mssql-ag` pods, copies the
+capture in, replays against `mssql-ag-listener`, copies `summary.txt`,
+`preflight.txt` and `results.csv` to `results/<namespace>-<run>/`, and deletes
+the pod and the policy.
+
+The current topology keeps QA SQL Server replicas on the fast database workers
+and production SQL Server replicas on dedicated database workers, so `worker3`
+is the common client worker. Keep this worker assignment unchanged when
+comparing QA and production results.
+The image contains no capture data. The pod refuses to replay when the target is
+not the AG primary or when `SQL_REPLAY_PREFLIGHT_SQL` returns a non-zero value;
+use it to detect a database that was already replayed. A replay changes the
+target database, so restore it again before the next run.
 
 Analyze the captured workload before replaying:
 

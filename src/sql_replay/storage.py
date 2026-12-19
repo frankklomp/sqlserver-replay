@@ -63,22 +63,46 @@ class EventStore:
         inserted = sum(self.add(event) for event in events)
         return inserted
 
-    def events(self) -> Iterator[WorkloadEvent]:
-        rows = self.connection.execute(
-            "SELECT event_id, event_name, timestamp_utc, file_name, file_offset, sql_text, "
-            "start_timestamp_utc, fields_json, raw_xml "
-            "FROM events ORDER BY timestamp_utc, "
+    def events(self, replay_only: bool = False) -> Iterator[WorkloadEvent]:
+        """Yield events in time order, matching each completed event to its start.
+
+        With ``replay_only`` the raw XML and the full field set are not loaded: each
+        event carries only ``session_id`` and its SQL text, which is all that replay
+        and analysis use. A large capture then fits in a fraction of the memory.
+        Rows are streamed from SQLite in both modes.
+        """
+        order = (
+            "ORDER BY timestamp_utc, "
             "CASE WHEN event_name IN ('sql_batch_starting', 'rpc_starting') THEN 0 ELSE 1 END, "
             "event_id"
         )
-        events = [
-            WorkloadEvent(
-                row[0], row[1], datetime.fromisoformat(row[2]), row[3], row[4],
-                json.loads(row[7]), row[8],
-                datetime.fromisoformat(row[6]) if row[6] else None,
+        if replay_only:
+            rows = self.connection.execute(
+                "SELECT event_id, event_name, timestamp_utc, file_name, file_offset, sql_text, "
+                "start_timestamp_utc, json_extract(fields_json, '$.session_id') "
+                f"FROM events {order}"
             )
-            for row in rows
-        ]
+            events = (
+                WorkloadEvent(
+                    row[0], row[1], datetime.fromisoformat(row[2]), row[3], row[4],
+                    _replay_fields(row[7], row[5]), "",
+                    datetime.fromisoformat(row[6]) if row[6] else None,
+                )
+                for row in rows
+            )
+        else:
+            rows = self.connection.execute(
+                "SELECT event_id, event_name, timestamp_utc, file_name, file_offset, sql_text, "
+                f"start_timestamp_utc, fields_json, raw_xml FROM events {order}"
+            )
+            events = (
+                WorkloadEvent(
+                    row[0], row[1], datetime.fromisoformat(row[2]), row[3], row[4],
+                    json.loads(row[7]), row[8],
+                    datetime.fromisoformat(row[6]) if row[6] else None,
+                )
+                for row in rows
+            )
         pending = {}
         start_names = {
             "sql_batch_starting": "sql_batch_completed",
@@ -101,3 +125,15 @@ class EventStore:
 
     def close(self) -> None:
         self.connection.close()
+
+
+def _replay_fields(session_id, sql_text):
+    """The fields replay needs. ``sql_text`` is the stored WorkloadEvent.sql_text, so
+    storing it under "statement" makes the property return the same text for every
+    event type."""
+    fields = {}
+    if session_id is not None:
+        fields["session_id"] = session_id
+    if sql_text is not None:
+        fields["statement"] = sql_text
+    return fields

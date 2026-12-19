@@ -1,9 +1,11 @@
 import argparse
+import os
 import sys
+import time
 
 from .capture import capture_loop, capture_once, manage_session
 from .config import load_settings
-from .replay import concurrency_stats, replay_events
+from .replay import concurrency_stats, replay_events, summarize, write_results_csv
 from .storage import EventStore
 from .xe import create_session_sql, drop_session_sql, stop_session_sql
 
@@ -45,6 +47,16 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--connection-string")
     replay.add_argument("--speed", type=float, default=1.0)
     replay.add_argument("--workers", type=int, default=16)
+    replay.add_argument("--processes", type=int, default=1,
+                        help="spread the sessions over this many worker processes (default: 1)")
+    replay.add_argument("--results", help="write per-statement timings to this CSV file")
+    replay.add_argument("--label", default="", help="name of the replay target, printed with the summary")
+    replay.add_argument("--quiet-errors", action="store_true",
+                        help="do not print each failed statement to stderr (they remain in --results)")
+    replay.add_argument("--transactions", choices=("per-statement", "captured"), default="per-statement",
+                        help="per-statement: commit after each statement outside BEGIN/COMMIT (default); "
+                             "captured: autocommit connection, transactions only as the captured "
+                             "statements open and close them")
 
     analyze = sub.add_parser("analyze", help="report workload concurrency")
     analyze.add_argument("database", nargs="?")
@@ -101,26 +113,49 @@ def main(argv=None) -> int:
         return 0
     if args.command == "replay":
         store = EventStore(args.database or str(settings.database_file))
+        results = []
+        started = time.monotonic()
+        cpu_before = os.times()
         try:
-            try:
-                replayed, errors = replay_events(
-                    store.events(), args.connection_string or settings.replay_connection_string,
-                    args.speed, args.workers
-                )
-            except ValueError as exc:
-                print(f"replay rejected: {exc}", file=sys.stderr)
-                return 1
+            # Events are streamed from SQLite; replay_events keeps only what it needs.
+            replayed, errors = replay_events(
+                store.events(replay_only=True), args.connection_string or settings.replay_connection_string,
+                args.speed, args.workers, results=results, processes=args.processes,
+                transactions=args.transactions,
+            )
+        except ValueError as exc:
+            print(f"replay rejected: {exc}", file=sys.stderr)
+            return 1
         finally:
             store.close()
+        wall_s = time.monotonic() - started
+        cpu_after = os.times()
+        client_cpu_s = sum(
+            getattr(cpu_after, name) - getattr(cpu_before, name)
+            for name in ("user", "system", "children_user", "children_system")
+        )
+        if args.results:
+            write_results_csv(args.results, results)
+        if args.label:
+            print(f"label={args.label}")
         print(f"replayed={replayed} errors={len(errors)}")
-        for error in errors:
-            print(error, file=sys.stderr)
+        print(f"speed={args.speed} workers={args.workers} processes={args.processes} "
+              f"transactions={args.transactions}")
+        for key, value in summarize(results, wall_s).items():
+            print(f"{key}={value}")
+        # Average number of CPU cores the client used; close to its CPU limit means the
+        # client, not the server, limited the replay.
+        print(f"client_cpu_s={client_cpu_s:.1f}")
+        print(f"client_cores_avg={client_cpu_s / wall_s if wall_s > 0 else 0:.2f}")
+        if not args.quiet_errors:
+            for error in errors:
+                print(error, file=sys.stderr)
         return 1 if errors else 0
     if args.command == "analyze":
         store = EventStore(args.database or str(settings.database_file))
         try:
             try:
-                stats = concurrency_stats(store.events())
+                stats = concurrency_stats(store.events(replay_only=True))
             except ValueError as exc:
                 print(f"analysis rejected: {exc}", file=sys.stderr)
                 return 1

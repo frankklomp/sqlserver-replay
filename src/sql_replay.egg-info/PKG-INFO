@@ -3,7 +3,9 @@ Name: sql-replay
 Version: 0.1.0
 Summary: Portable SQL Server Extended Events capture and replay
 Requires-Python: >=3.9
+License-File: LICENSE
 Provides-Extra: sqlserver
 Requires-Dist: pyodbc>=4.0.39; extra == "sqlserver"
 Provides-Extra: test
 Requires-Dist: pytest>=7; extra == "test"
+Dynamic: license-file

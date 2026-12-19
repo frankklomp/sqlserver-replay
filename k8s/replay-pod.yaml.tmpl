@@ -1,0 +1,102 @@
+# Rendered by k8s/run-in-cluster.sh; placeholders are __NAME__.
+# Temporary resources for one replay run. They are not managed by GitOps and are
+# deleted by the script when the run ends.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sql-replay-__RUN__-egress
+  namespace: __NS__
+  labels:
+    app.kubernetes.io/name: sql-replay
+    sql-replay/run: "__RUN__"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sql-replay
+      sql-replay/run: "__RUN__"
+  policyTypes: [Egress]
+  egress:
+    # SQL Server pods of this namespace (the listener resolves to the primary pod).
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mssql-ag
+      ports:
+        - protocol: TCP
+          port: 1433
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sql-replay-__RUN__
+  namespace: __NS__
+  labels:
+    app.kubernetes.io/name: sql-replay
+    sql-replay/run: "__RUN__"
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  # The same client node for every target, so client CPU and network path are equal.
+  nodeSelector:
+    kubernetes.io/hostname: __NODE__
+  # Never colocate replay with an AG pod. If worker3 becomes a database node,
+  # leave the replay Pending instead of changing the benchmark environment.
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app: mssql-ag
+  imagePullSecrets:
+    - name: gitops-auth
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+  containers:
+    - name: replay
+      image: __IMAGE__
+      imagePullPolicy: IfNotPresent
+      env:
+        - name: SQL_SERVER
+          value: "mssql-ag-listener,1433"
+        - name: SQL_DATABASE
+          value: "__DATABASE__"
+        - name: SA_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mssql-ag-secret
+              key: SA_PASSWORD
+        - name: REPLAY_LABEL
+          value: "__LABEL__"
+        - name: REPLAY_SPEED
+          value: "__SPEED__"
+        - name: REPLAY_WORKERS
+          value: "__WORKERS__"
+        - name: REPLAY_PROCESSES
+          value: "__PROCESSES__"
+        - name: REPLAY_TRANSACTIONS
+          value: "__TRANSACTIONS__"
+        - name: PREFLIGHT_SQL
+          value: "__PREFLIGHT_SQL__"
+      resources:
+        # The client used under 1 core with 8 processes; the limit leaves headroom.
+        requests:
+          cpu: "2"
+          memory: 3Gi
+        limits:
+          cpu: "8"
+          memory: 10Gi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+  volumes:
+    - name: data
+      emptyDir:
+        sizeLimit: 6Gi

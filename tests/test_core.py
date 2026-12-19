@@ -57,3 +57,24 @@ def test_session_sql_contains_expected_events():
     assert "rpc_completed" in sql
     assert "event_file" in sql
     assert "[sqlserver].[client_app_name] <> N'sql-replay'" in sql
+
+
+def test_replay_only_events_match_full_events_for_replay(tmp_path):
+    from datetime import datetime, timezone
+    store = EventStore(str(tmp_path / "events.sqlite"))
+    t0 = datetime(2026, 11, 26, 8, 10, 33, tzinfo=timezone.utc)
+    store.add(WorkloadEvent("s1", "rpc_starting", t0, None, None,
+                            {"session_id": 51, "statement": "SELECT 1"}, "<xml/>"))
+    store.add(WorkloadEvent("c1", "rpc_completed", t0.replace(second=34), None, None,
+                            {"session_id": 51, "statement": "SELECT 1", "duration": 5}, "<xml>big</xml>"))
+    store.add(WorkloadEvent("s2", "sql_batch_starting", t0, None, None,
+                            {"session_id": 52, "batch_text": "SELECT 2"}, "<xml/>"))
+    store.add(WorkloadEvent("c2", "sql_batch_completed", t0.replace(second=35), None, None,
+                            {"session_id": 52, "batch_text": "SELECT 2"}, "<xml/>"))
+    full = [e for e in store.events() if e.replayable]
+    light = [e for e in store.events(replay_only=True) if e.replayable]
+    assert [(e.event_id, e.event_name, e.timestamp_utc, e.start_time, e.fields.get("session_id"), e.sql_text)
+            for e in light] == \
+           [(e.event_id, e.event_name, e.timestamp_utc, e.start_time, e.fields.get("session_id"), e.sql_text)
+            for e in full]
+    assert all(e.raw_xml == "" for e in light)

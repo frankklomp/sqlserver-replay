@@ -1,7 +1,9 @@
 # Ignore all local environment files, including named variants.
 .env*
 !.env.example
+.venv/
 captures/
 *.sqlite
 __pycache__/
 .pytest_cache/
+results/

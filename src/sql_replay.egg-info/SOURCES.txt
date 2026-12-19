@@ -1,3 +1,4 @@
+LICENSE
 README.md
 pyproject.toml
 src/sql_replay/__init__.py
@@ -14,4 +15,6 @@ src/sql_replay.egg-info/dependency_links.txt
 src/sql_replay.egg-info/entry_points.txt
 src/sql_replay.egg-info/requires.txt
 src/sql_replay.egg-info/top_level.txt
+tests/test_config.py
 tests/test_core.py
+tests/test_replay.py

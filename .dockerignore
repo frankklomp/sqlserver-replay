@@ -1,0 +1,13 @@
+# Never send captures, credentials or local environments to the image build.
+captures/
+*.sqlite
+*.sqlite.gz
+.env*
+.venv/
+results/
+.git/
+.pytest_cache/
+**/__pycache__/
+src/*.egg-info/
+.DS_Store
+package-lock.json
